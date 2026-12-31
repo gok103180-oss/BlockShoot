@@ -57,7 +57,7 @@ class MainActivity : Activity(), SensorEventListener {
         prefs = Prefs(this)
         sound = Sound(this)
         sound.volume = prefs.volume
-        game = GameRenderer(prefs, input, sound)
+        game = GameRenderer(assets, prefs, input, sound)
         surface = GLSurfaceView(this)
         surface.setEGLContextClientVersion(2)
         surface.setRenderer(game)
@@ -187,60 +187,133 @@ class MainActivity : Activity(), SensorEventListener {
 
     // ---------------------------------------------------------------- menu
 
+    private enum class Tab(val title: String) { HOME("Главная"), PLAY("Матч"), AGENT("Агент"), WEAPONS("Оружие"), SETTINGS("Настройки") }
+
+    /** Menu frame: tabs on top, the 3D scene behind, page content below the tabs. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun showMenu() {
+    private fun shell(tab: Tab, view: MenuView, content: FrameLayout.() -> Unit) {
         game.stop()
-        game.menuWeapon = null
+        game.menuView = view
         hud = null
-        back = { finish() }
-        val agent = Skins.agents[prefs.agent]
-        val menu = column(
-            label("BlockShoot", 34f, Color.WHITE, true),
-            button("Играть", true) { showPlay() },
-            button("Агент") { showAgents() },
-            button("Оружие") { showWeapons() },
-            button("Настройки") { showSettings({ showMenu() }) }
-        ).apply { setPadding(dp(32), dp(16), 0, dp(16)) }
+        back = if (tab == Tab.HOME) ({ finish() }) else ({ showMenu() })
 
         val page = FrameLayout(this)
-        // Dragging anywhere turns the agent.
+        // Dragging the background turns the model.
         var lastX = 0f
         page.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_MOVE) game.menuTurn += (e.x - lastX) * 0.012f
             lastX = e.x
             true
         }
-        page.addView(menu, FrameLayout.LayoutParams(dp(250), WRAP_CONTENT, Gravity.CENTER_VERTICAL))
-        page.addView(label(agent.title, 18f, Color.WHITE, true), FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(40), dp(18)) })
+
+        val tabs = LinearLayout(this)
+        for (t in Tab.values()) {
+            val item = label(t.title, 16f, if (t == tab) Color.WHITE else MUTED, true)
+            item.gravity = Gravity.CENTER
+            item.setPadding(dp(14), dp(12), dp(14), dp(9))
+            val line = View(this)
+            line.setBackgroundColor(if (t == tab) ACCENT else Color.TRANSPARENT)
+            val cell = LinearLayout(this)
+            cell.orientation = LinearLayout.VERTICAL
+            cell.addView(item)
+            cell.addView(line, MATCH_PARENT, dp(3))
+            cell.setOnClickListener { open(t) }
+            tabs.addView(cell, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        val bar = FrameLayout(this)
+        bar.setBackgroundColor(PANEL)
+        bar.addView(label("BlockShoot", 20f, Color.WHITE, true),
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dp(24) })
+        bar.addView(tabs, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+
+        page.content()
+        page.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         screen(page)
     }
 
+    private fun open(tab: Tab) = when (tab) {
+        Tab.HOME -> showMenu()
+        Tab.PLAY -> showPlay()
+        Tab.AGENT -> showAgents()
+        Tab.WEAPONS -> showWeapons(false)
+        Tab.SETTINGS -> showSettings({ showMenu() })
+    }
+
+    private fun FrameLayout.place(view: View, gravity: Int, width: Int = WRAP_CONTENT, height: Int = WRAP_CONTENT) {
+        addView(view, FrameLayout.LayoutParams(width, height, gravity).apply { setMargins(dp(24), dp(56), dp(24), dp(16)) })
+    }
+
+    private val teamTitles = listOf("1 на 1", "3 на 3", "5 на 5")
+
+    private fun showMenu() {
+        game.menuWeapon = null
+        shell(Tab.HOME, MenuView.CENTER) {
+            val match = column(
+                label(prefs.map, 26f, Color.WHITE, true),
+                label("${prefs.mode.title}, ${teamTitles[prefs.teamSize]}", 15f, MUTED)
+            ).apply {
+                setPadding(dp(18), dp(12), dp(18), dp(4))
+                background = GradientDrawable().apply { setColor(PANEL); cornerRadius = dp(8).toFloat() }
+                setOnClickListener { showPlay() }
+            }
+            val play = button("Играть", true) { startMatch() }
+            play.textSize = 24f
+            play.setPadding(dp(18), dp(16), dp(18), dp(16))
+            place(column(match, play), Gravity.BOTTOM or Gravity.END, dp(230))
+            place(label(Skins.agents[prefs.agent], 18f, Color.WHITE, true), Gravity.BOTTOM or Gravity.START)
+        }
+    }
+
+    private fun panel(vararg views: View) = ScrollView(this).apply {
+        isVerticalScrollBarEnabled = false
+        isClickable = true
+        background = GradientDrawable().apply { setColor(PANEL); cornerRadius = dp(8).toFloat() }
+        addView(column(*views).apply { setPadding(dp(16), dp(14), dp(16), dp(6)) })
+    }
+
     private fun showPlay() {
-        val modes = Mode.values()
-        val views = arrayListOf(
-            choice("Режим", modes.map { it.title }, prefs.mode.ordinal) { prefs.set("mode", it); showPlay() },
-            choice("Карта", Maps.names, Maps.names.indexOf(prefs.map)) { prefs.set("map", it) },
-            choice("Боты", listOf("Новичок", "Обычный", "Опытный", "Эксперт"), prefs.difficulty) { prefs.set("difficulty", it) },
-            choice("Команда", listOf("1 на 1", "3 на 3", "5 на 5"), prefs.teamSize) { prefs.set("teamSize", it) }
-        )
-        if (prefs.mode == Mode.BOMB) views.add(choice("Сторона", Team.values().map { it.title }, prefs.side.ordinal) { prefs.set("side", it) })
-        page("Матч", { showMenu() }, button("Начать матч", true) { startMatch() }, *views.toTypedArray())
+        shell(Tab.PLAY, MenuView.RIGHT) {
+            val modes = Mode.values()
+            val views = arrayListOf(
+                choice("Режим", modes.map { it.title }, prefs.mode.ordinal) { prefs.set("mode", it); showPlay() },
+                choice("Карта", Maps.names, Maps.names.indexOf(prefs.map)) { prefs.set("map", it) },
+                choice("Боты", listOf("Новичок", "Обычный", "Опытный", "Эксперт"), prefs.difficulty) { prefs.set("difficulty", it) },
+                choice("Команда", teamTitles, prefs.teamSize) { prefs.set("teamSize", it) }
+            )
+            if (prefs.mode == Mode.BOMB) views.add(choice("Сторона", Team.values().map { it.title }, prefs.side.ordinal) { prefs.set("side", it) })
+            views.add(button("Начать матч", true) { startMatch() })
+            val width = (resources.displayMetrics.widthPixels * 0.66f).toInt()
+            place(panel(*views.toTypedArray()), Gravity.CENTER_VERTICAL or Gravity.START, width)
+        }
     }
 
     private fun showAgents() {
-        back = { showMenu() }
-        val buttons = Skins.agents.mapIndexed { i, s -> button(s.title, i == prefs.agent) { prefs.set("agent", i); showAgents() } }
-        val list = column(button("Назад") { showMenu() }, *buttons.toTypedArray()).apply { setPadding(dp(32), dp(16), 0, dp(16)) }
-        screen(list, dp(250), Gravity.CENTER_VERTICAL or Gravity.START)
+        game.menuWeapon = null
+        shell(Tab.AGENT, MenuView.CENTER) {
+            val buttons = Skins.agents.mapIndexed { i, name -> button(name, i == prefs.agent) { prefs.set("agent", i); showAgents() } }
+            place(row(*buttons.toTypedArray()), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        }
     }
 
-    private fun showWeapons() {
-        val primary = Weapon.values().filter { it.isPrimary }
-        val secondary = Weapon.values().filter { it.kind == Kind.PISTOL }
-        page("Оружие для командного боя", { showMenu() }, null,
-            choice("Основное", primary.map { it.title }, primary.indexOf(prefs.primary)) { prefs.set("primary", primary[it].ordinal) },
-            choice("Пистолет", secondary.map { it.title }, secondary.indexOf(prefs.secondary)) { prefs.set("secondary", secondary[it].ordinal) })
+    /** Loadout for team deathmatch; tapping a weapon shows its model. */
+    private fun showWeapons(pistols: Boolean) {
+        val list = Weapon.values().filter { if (pistols) it.kind == Kind.PISTOL else it.isPrimary }
+        val key = if (pistols) "secondary" else "primary"
+        val current = if (pistols) prefs.secondary else prefs.primary
+        game.menuWeapon = current
+        shell(Tab.WEAPONS, MenuView.WEAPON) {
+            val kinds = row(
+                button("Основное", !pistols) { showWeapons(false) },
+                button("Пистолеты", pistols) { showWeapons(true) })
+            val weapons = LinearLayout(this@MainActivity)
+            for (w in list) weapons.addView(button(w.title, w == current) { prefs.set(key, w.ordinal); showWeapons(pistols) },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(6) })
+            val scroll = android.widget.HorizontalScrollView(this@MainActivity)
+            scroll.isHorizontalScrollBarEnabled = false
+            scroll.addView(weapons)
+            val stats = label("Урон ${current.damage}${if (current.pellets > 1) " x ${current.pellets}" else ""}, магазин ${current.magazine}, цена $${current.price}", 14f, MUTED)
+            place(column(kinds, stats, scroll), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        }
     }
 
     private fun showSettings(previous: () -> Unit) {

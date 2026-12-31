@@ -25,6 +25,15 @@ class Mesh(data: FloatArray) {
         GLES20.glVertexAttribPointer(aColor, 3, GLES20.GL_FLOAT, false, 24, 12)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
     }
+
+    /** Layout for skinned parts: position, texture coordinate, shade. */
+    fun drawSkinned() {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 24, 0)
+        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 24, 12)
+        GLES20.glVertexAttribPointer(2, 1, GLES20.GL_FLOAT, false, 24, 20)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
+    }
 }
 
 class MeshBuilder {

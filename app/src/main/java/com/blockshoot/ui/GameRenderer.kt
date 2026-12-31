@@ -1,5 +1,6 @@
 package com.blockshoot.ui
 
+import android.content.res.AssetManager
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -14,7 +15,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Runs the match on the GL thread; with no match it shows the agent for the menu. */
-class GameRenderer(private val prefs: Prefs, private val input: Input, private val sound: Sound) : GLSurfaceView.Renderer {
+enum class MenuView { CENTER, RIGHT, WEAPON }
+
+class GameRenderer(
+    private val assets: AssetManager,
+    private val prefs: Prefs,
+    private val input: Input,
+    private val sound: Sound
+) : GLSurfaceView.Renderer {
+    @Volatile var menuView = MenuView.CENTER
     @Volatile var match: Match? = null
         private set
     @Volatile var snapshot: Snapshot? = null
@@ -40,7 +49,7 @@ class GameRenderer(private val prefs: Prefs, private val input: Input, private v
     fun act(action: (Match) -> Unit) { actions.add(action) }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        scene = Scene()
+        scene = Scene(assets)
         models = Models(scene)
         meshFor = null
         mapMesh = null
@@ -123,12 +132,16 @@ class GameRenderer(private val prefs: Prefs, private val input: Input, private v
         Matrix.setLookAtM(scene.view, 0, 4f, 1.6f, -13.5f, 4f, 1.1f, -18f, 0f, 1f, 0f)
         scene.begin(0x2B3138, 14f, 40f)
         menuMesh?.let { scene.world(it) }
-        // Camera looks toward -Z, so screen right is world +X: the agent stands right of centre.
-        val x = 5.1f
-        val z = -17.6f
-        scene.part(null, x, 0.03f, z, 1.6f, 0.06f, 1.6f, 0x20252B)
-        models.soldier(x, 0.06f, z, menuTurn, 0f, Skins.agents[prefs.agent], 0xF2A33A,
-            menuWeapon ?: prefs.primary, 0f, false, false)
+        // Camera looks toward -Z, so screen right is world +X.
+        val weapon = menuWeapon ?: prefs.primary
+        if (menuView == MenuView.WEAPON) {
+            models.showcase(4f, 1.45f, -16f, 1.57f + menuTurn - 0.4f, weapon)
+            return
+        }
+        val x = if (menuView == MenuView.RIGHT) 5.4f else 4f
+        val z = -17.4f
+        scene.part(null, x, 0.03f, z, 1.5f, 0.06f, 1.5f, 0x20252B)
+        models.soldier(x, 0.06f, z, menuTurn, 0f, prefs.agent, null, weapon, 0f, false, false)
     }
 
     private fun drawMatch(m: Match) {
@@ -145,21 +158,20 @@ class GameRenderer(private val prefs: Prefs, private val input: Input, private v
         scene.begin(m.map.sky, far * 0.5f, far)
         scene.world(mapMesh!!)
 
-        val own = Skins.agents[prefs.agent]
+        val own = prefs.agent
         for (a in m.actors) {
             if (a === viewer) continue
             val friend = a.team == p.team
-            val skin = if (friend) own else Skins.agents[(prefs.agent + 1) % Skins.agents.size]
+            val skin = if (friend) own else (own + 1) % Skins.agents.size
             val band = if (friend) 0x3FA7FF else 0xFF4B3E
-            if (a.alive) models.soldier(a.pos.x, a.pos.y, a.pos.z, a.yaw, a.pitch, skin, band, a.current.weapon,
-                a.walk, a.crouching, a.shotTime > 0f)
-            else scene.part(null, a.pos.x, a.pos.y + 0.12f, a.pos.z, 1.1f, 0.22f, 0.6f, skin.torso)
+            models.soldier(a.pos.x, a.pos.y, a.pos.z, a.yaw, a.pitch, skin, band, a.current.weapon,
+                a.walk, a.crouching, a.shotTime > 0f, !a.alive)
         }
         m.bombPos?.let { b ->
             scene.part(null, b.x, b.y + 0.12f, b.z, 0.45f, 0.24f, 0.3f, 0x3B4033)
             scene.part(null, b.x, b.y + 0.26f, b.z, 0.08f, 0.05f, 0.08f, if ((m.timer * 2).toInt() % 2 == 0) 0xFF3020 else 0x501008)
         }
-        for (g in m.grenades) scene.part(null, g.pos.x, g.pos.y, g.pos.z, 0.16f, 0.16f, 0.16f, 0x39452F)
+        for (g in m.grenades) models.grenade(g.pos.x, g.pos.y, g.pos.z, g.type)
         for (t in m.tracers) {
             for (i in 1..6) {
                 val q = t.from + (t.to - t.from) * (i / 7f)
@@ -189,7 +201,7 @@ class GameRenderer(private val prefs: Prefs, private val input: Input, private v
         if (viewer === p && p.alive && !scoped) drawViewModel(p, own)
     }
 
-    private fun drawViewModel(p: Actor, skin: Skin) {
+    private fun drawViewModel(p: Actor, skin: Int) {
         Matrix.perspectiveM(scene.projection, 0, 60f, aspect, 0.02f, 10f)
         scene.beginViewModel()
         // Camera space looks along -Z; turning 180 degrees lets the model keep pointing along +Z.
@@ -197,12 +209,10 @@ class GameRenderer(private val prefs: Prefs, private val input: Input, private v
         Matrix.rotateM(matrix, 0, 180f, 0f, 1f, 0f)
         val bob = if (abs(p.cmd.forward) + abs(p.cmd.strafe) > 0.1f) sin(p.walk) * 0.012f else 0f
         val drop = if (p.reloading > 0f) -0.16f else 0f
-        val x = if (p.aiming) 0f else -0.22f
-        val y = (if (p.aiming) -0.17f else -0.24f) + bob + drop
-        val z = 0.45f - p.kick * 0.5f
-        models.gun(matrix, x, y, z, p.current.weapon, p.shotTime > 0f)
-        scene.part(matrix, x - 0.01f, y - 0.13f, z - 0.02f, 0.1f, 0.1f, 0.12f, skin.face)
-        scene.part(matrix, x - 0.06f, y - 0.19f, z - 0.2f, 0.13f, 0.13f, 0.34f, skin.torso)
+        val x = if (p.aiming) 0f else -0.2f
+        val y = (if (p.aiming) -0.17f else -0.22f) + bob + drop
+        val z = 0.5f - p.kick * 0.5f
+        models.viewModel(matrix, x, y, z, skin, p.current.weapon, p.shotTime > 0f)
     }
 
     private fun capture(m: Match): Snapshot {

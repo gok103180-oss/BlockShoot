@@ -269,7 +269,7 @@ class Match(val config: MatchConfig) {
             if (hit != null) {
                 val victim = hit.first
                 val y = eye.y + dir.y * hit.second - victim.pos.y
-                val head = y > victim.height - 0.38f
+                val head = y > victim.height - 0.45f
                 var dmg = w.damage.toFloat()
                 if (head) dmg *= if (victim.helmet && w.kind != Kind.SNIPER && w != Weapon.AK && w != Weapon.DEAGLE) 2.2f else 3.5f
                 else if (y < 0.75f) dmg *= 0.75f

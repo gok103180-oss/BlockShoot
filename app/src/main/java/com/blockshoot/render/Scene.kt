@@ -1,12 +1,17 @@
 package com.blockshoot.render
 
+import android.content.res.AssetManager
+import android.graphics.BitmapFactory
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.opengl.Matrix
 import com.blockshoot.core.GameMap
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
 
 /** Shader, cube primitive and map mesh shared by the menu and the match. */
-class Scene {
+class Scene(private val assets: AssetManager) {
     private val program: Int
     private val aPos: Int
     private val aColor: Int
@@ -48,6 +53,8 @@ class Scene {
         program = GLES20.glCreateProgram()
         GLES20.glAttachShader(program, vertex)
         GLES20.glAttachShader(program, fragment)
+        GLES20.glBindAttribLocation(program, 0, "aPos")
+        GLES20.glBindAttribLocation(program, 1, "aColor")
         GLES20.glLinkProgram(program)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aColor = GLES20.glGetAttribLocation(program, "aColor")
@@ -59,6 +66,96 @@ class Scene {
         val b = MeshBuilder()
         box(b, -0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f, 0xFFFFFF, 0f)
         cube = b.build()
+    }
+
+    private val skinProgram = link("""
+        uniform mat4 uMvp;
+        attribute vec3 aPos;
+        attribute vec2 aUv;
+        attribute float aShade;
+        varying vec2 vUv;
+        varying float vShade;
+        varying float vDistance;
+        void main() {
+            gl_Position = uMvp * vec4(aPos, 1.0);
+            vUv = aUv;
+            vShade = aShade;
+            vDistance = gl_Position.w;
+        }""", """
+        precision mediump float;
+        uniform sampler2D uTexture;
+        uniform vec3 uFog;
+        uniform vec2 uFogRange;
+        varying vec2 vUv;
+        varying float vShade;
+        varying float vDistance;
+        void main() {
+            float fog = clamp((vDistance - uFogRange.x) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
+            gl_FragColor = vec4(mix(texture2D(uTexture, vUv).rgb * vShade, uFog, fog), 1.0);
+        }""")
+    private val fogColor = FloatArray(3)
+    private val fogRange = FloatArray(2)
+
+    private fun link(vertex: String, fragment: String): Int {
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, compile(GLES20.GL_VERTEX_SHADER, vertex))
+        GLES20.glAttachShader(p, compile(GLES20.GL_FRAGMENT_SHADER, fragment))
+        GLES20.glBindAttribLocation(p, 0, "aPos")
+        GLES20.glBindAttribLocation(p, 1, "aUv")
+        GLES20.glBindAttribLocation(p, 2, "aShade")
+        GLES20.glLinkProgram(p)
+        return p
+    }
+
+    private fun floats(path: String): FloatArray {
+        val bytes = assets.open(path).use { it.readBytes() }
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        return FloatArray(buffer.remaining()).also { buffer.get(it) }
+    }
+
+    /** Vertex-coloured model; the second value is how far it reaches along +Z. */
+    fun loadModel(path: String): Pair<Mesh, Float> {
+        val data = floats(path)
+        var front = 0f
+        for (i in 2 until data.size step 6) front = maxOf(front, data[i])
+        return Mesh(data) to front
+    }
+
+    fun loadSkinned(path: String) = Mesh(floats(path))
+
+    fun loadTexture(path: String): Int {
+        val bitmap = assets.open(path).use { BitmapFactory.decodeStream(it) }
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+        bitmap.recycle()
+        return ids[0]
+    }
+
+    fun model(matrix: FloatArray, mesh: Mesh) {
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, matrix, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0)
+        GLES20.glUniform4f(uTint, 1f, 1f, 1f, 1f)
+        mesh.draw(aPos, aColor)
+    }
+
+    fun skinned(matrix: FloatArray, mesh: Mesh, texture: Int) {
+        Matrix.multiplyMM(mvp, 0, viewProjection, 0, matrix, 0)
+        GLES20.glUseProgram(skinProgram)
+        GLES20.glEnableVertexAttribArray(2)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(skinProgram, "uMvp"), 1, false, mvp, 0)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(skinProgram, "uFog"), 1, fogColor, 0)
+        GLES20.glUniform2fv(GLES20.glGetUniformLocation(skinProgram, "uFogRange"), 1, fogRange, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        mesh.drawSkinned()
+        GLES20.glDisableVertexAttribArray(2)
+        GLES20.glUseProgram(program)
     }
 
     private fun compile(type: Int, source: String): Int {
@@ -130,6 +227,8 @@ class Scene {
         GLES20.glUseProgram(program)
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glEnableVertexAttribArray(aColor)
+        fogColor[0] = r; fogColor[1] = g; fogColor[2] = bl
+        fogRange[0] = fogStart; fogRange[1] = fogEnd
         GLES20.glUniform3f(uFog, r, g, bl)
         GLES20.glUniform2f(uFogRange, fogStart, fogEnd)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
@@ -158,6 +257,7 @@ class Scene {
     fun beginViewModel() {
         GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT)
         System.arraycopy(projection, 0, viewProjection, 0, 16)
+        fogRange[0] = 1000f; fogRange[1] = 2000f
         GLES20.glUniform2f(uFogRange, 1000f, 2000f)
     }
 }
