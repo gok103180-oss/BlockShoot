@@ -1,19 +1,23 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
-    namespace = "com.blockshoot"
+    namespace = "com.blockshoot.cpp"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.blockshoot"
-        minSdk = 24
+        applicationId = "com.blockshoot.cpp"
+        minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.$versionCode"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static") } }
     }
+
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
 
     // A fixed debug key lets a new build install over the previous one.
     signingConfigs {
@@ -24,10 +28,4 @@ android {
             keyPassword = "android"
         }
     }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions { jvmTarget = "17" }
 }

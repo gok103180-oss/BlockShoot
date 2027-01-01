@@ -1,7 +1,7 @@
 name: Build APK
 on:
   push:
-    branches: [main]
+    branches: [cpp]
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,12 +20,12 @@ jobs:
       - name: Build
         run: gradle :app:assembleDebug --stacktrace
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk BlockShoot.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk BlockShoot-cpp.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: BlockShoot
-          path: BlockShoot.apk
+          name: BlockShoot-cpp
+          path: BlockShoot-cpp.apk
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v0.1.${{ github.run_number }}" BlockShoot.apk --title "BlockShoot 0.1.${{ github.run_number }}" --notes "Свежая сборка" --target "${{ github.sha }}"
+        run: gh release create "cpp-0.1.${{ github.run_number }}" BlockShoot-cpp.apk --title "BlockShoot C++ 0.1.${{ github.run_number }}" --notes "Сборка из ветки cpp" --target "${{ github.sha }}" --latest=false
