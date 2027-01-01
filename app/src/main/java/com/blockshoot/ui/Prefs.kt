@@ -1,6 +1,7 @@
 package com.blockshoot.ui
 
 import android.content.Context
+import com.blockshoot.core.Knife
 import com.blockshoot.core.Maps
 import com.blockshoot.core.Mode
 import com.blockshoot.core.Team
@@ -30,12 +31,13 @@ class Prefs(context: Context) {
     val showFps get() = bool("showFps", false)
     val volume get() = float("volume", 0.7f)
 
+    val knife get() = Knife.values()[int("finish", 0)]
     val agent get() = int("agent", 0)
     val mode get() = Mode.values()[int("mode", 0)]
     val map get() = Maps.names[int("map", 0)]
     val difficulty get() = int("difficulty", 1)
     val teamSize get() = int("teamSize", 2)
     val side get() = Team.values()[int("side", 0)]
-    val primary get() = Weapon.values()[int("primary", Weapon.AK.ordinal)]
-    val secondary get() = Weapon.values()[int("secondary", Weapon.USP.ordinal)]
+    val primary get() = Weapon.values()[int("gun1", Weapon.AK47.ordinal)]
+    val secondary get() = Weapon.values()[int("gun2", Weapon.M1911.ordinal)]
 }

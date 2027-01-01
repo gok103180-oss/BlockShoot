@@ -7,6 +7,7 @@ import java.nio.ByteOrder
 /** Triangle list with position and colour, stored in a vertex buffer. */
 class Mesh(data: FloatArray) {
     private val count = data.size / 6
+    // For the 8-float world layout this is (size / 8), see drawWorld.
     private val id: Int
 
     init {
@@ -26,13 +27,53 @@ class Mesh(data: FloatArray) {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
     }
 
-    /** Layout for skinned parts: position, texture coordinate, shade. */
-    fun drawSkinned() {
+    /** Layout for the textured world: position, tint, texture coordinate. */
+    fun drawWorld() {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 32, 0)
+        GLES20.glVertexAttribPointer(1, 3, GLES20.GL_FLOAT, false, 32, 12)
+        GLES20.glVertexAttribPointer(2, 2, GLES20.GL_FLOAT, false, 32, 24)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count / 4 * 3)
+    }
+
+}
+
+/** Indexed textured triangles: position, texture coordinate, baked shade. */
+class TexMesh(private val id: Int, private val indices: Int, private val count: Int) {
+    fun draw() {
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
         GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 24, 0)
         GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 24, 12)
         GLES20.glVertexAttribPointer(2, 1, GLES20.GL_FLOAT, false, 24, 20)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indices)
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, count, GLES20.GL_UNSIGNED_SHORT, 0)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+    }
+
+    companion object {
+        fun buffer(): Int {
+            val ids = IntArray(1)
+            GLES20.glGenBuffers(1, ids, 0)
+            return ids[0]
+        }
+
+        fun vertexBuffer(vertices: FloatArray): Int {
+            val data = ByteBuffer.allocateDirect(vertices.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            data.put(vertices).position(0)
+            val id = buffer()
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, id)
+            GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices.size * 4, data, GLES20.GL_STATIC_DRAW)
+            return id
+        }
+
+        /** Uploads 16-bit indices; several frames of one model share them. */
+        fun indexBuffer(data: ByteBuffer): Int {
+            val id = buffer()
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, id)
+            GLES20.glBufferData(GLES20.GL_ELEMENT_ARRAY_BUFFER, data.remaining(), data, GLES20.GL_STATIC_DRAW)
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+            return id
+        }
     }
 }
 

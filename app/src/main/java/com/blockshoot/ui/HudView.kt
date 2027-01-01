@@ -65,13 +65,12 @@ class HudView(
             fy += u * 4.6f
         }
 
-        text(canvas, "${s.health}", w * 0.29f, h - u * 4, u * 7, if (s.health < 30) 0xFFFF5040.toInt() else -1, Paint.Align.LEFT)
-        text(canvas, "броня ${s.armor}", w * 0.29f, h - u * 12, u * 3, -1, Paint.Align.LEFT)
-        if (s.showMoney) text(canvas, "$${s.money}", u * 33, u * 7, u * 4.5f, 0xFF8BE07A.toInt(), Paint.Align.LEFT)
+        bar(canvas, u * 4, h - u * 6, u * 24, s.health / 100f, if (s.health < 30) 0xFFFF5040.toInt() else -1, "${s.health}", u)
+        bar(canvas, u * 31, h - u * 6, u * 24, s.armor / 100f, 0xFF7FB8FF.toInt(), "${s.armor}", u)
         val ammo = if (s.kind == Kind.KNIFE) "" else if (s.reloading) "перезарядка" else "${s.ammo} / ${s.reserve}"
-        text(canvas, ammo, w / 2, h - u * 17, u * 5, -1, Paint.Align.CENTER)
-        text(canvas, s.weapon, w / 2, h - u * 23, u * 3.2f, -1, Paint.Align.CENTER)
-        s.grenade?.let { text(canvas, it.title, w * 0.43f, h - u * 0.8f, u * 2.6f, -1, Paint.Align.CENTER) }
+        val slot = Control.SLOT_KNIFE.center(prefs, width, height)
+        text(canvas, ammo, w / 2, slot[1] - u * 9, u * 5, -1, Paint.Align.CENTER)
+        text(canvas, s.weapon, w / 2, slot[1] - u * 15, u * 3f, -1, Paint.Align.CENTER)
         if (prefs.showFps) text(canvas, "${s.fps} FPS", w - u * 14, u * 8, u * 3, -1, Paint.Align.RIGHT)
         if (s.carrying) text(canvas, "Бомба у вас", u * 33, u * 13, u * 3.2f, 0xFFFFB040.toInt(), Paint.Align.LEFT)
         if (s.progress > 0f) {
@@ -86,8 +85,17 @@ class HudView(
             if (!shown(c, s)) continue
             val at = c.center(prefs, width, height)
             val r = c.radius(prefs, height)
-            val pressed = owners.containsValue(c) || (c == Control.AIM && input.aim) || (c == Control.CROUCH && input.crouch)
-            c.draw(canvas, paint, at[0], at[1], r, c.alpha(prefs), pressed)
+            val pressed = owners.containsValue(c) || (c == Control.AIM && input.aim) || (c == Control.CROUCH && input.crouch) ||
+                (c == Control.SLOT_PRIMARY && s.primary != null && s.kind == s.primary.kind) ||
+                (c == Control.SLOT_PISTOL && s.kind == Kind.PISTOL) || (c == Control.SLOT_KNIFE && s.kind == Kind.KNIFE)
+            val icon = when (c) {
+                Control.SLOT_PRIMARY -> s.primary?.name
+                Control.SLOT_PISTOL -> s.secondary?.name
+                Control.SLOT_KNIFE -> prefs.knife.name
+                Control.GRENADE -> s.grenade?.name
+                else -> null
+            }
+            c.draw(canvas, paint, at[0], at[1], r, c.alpha(prefs), pressed, icon?.let { Icons.get(context, it) })
             if (c == Control.STICK) {
                 paint.style = Paint.Style.FILL
                 paint.color = -1
@@ -104,7 +112,9 @@ class HudView(
     private fun shown(c: Control, s: Snapshot) = when (c) {
         Control.PAUSE -> true
         Control.USE -> s.alive && (s.canPlant || s.canDefuse)
-        Control.BUY -> s.alive && s.phase == Phase.BUY
+        Control.BUY -> s.canChoose
+        Control.SLOT_PRIMARY -> s.alive && s.primary != null
+        Control.SLOT_PISTOL -> s.alive && s.secondary != null
         Control.GRENADE -> s.alive && s.grenade != null
         else -> s.alive
     }
@@ -137,6 +147,15 @@ class HudView(
         canvas.drawLine(x + gap, y, x + gap + size, y, paint)
         canvas.drawLine(x, y - gap - size, x, y - gap, paint)
         canvas.drawLine(x, y + gap, x, y + gap + size, paint)
+    }
+
+    private fun bar(canvas: Canvas, x: Float, y: Float, w: Float, value: Float, color: Int, label: String, u: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0x88000000.toInt()
+        canvas.drawRect(x, y, x + w, y + u * 4, paint)
+        paint.color = color
+        canvas.drawRect(x, y + u * 3.3f, x + w * value.coerceIn(0f, 1f), y + u * 4, paint)
+        text(canvas, label, x + u, y + u * 3f, u * 3.2f, color, Paint.Align.LEFT)
     }
 
     private fun scope(canvas: Canvas, w: Float, h: Float) {
@@ -208,11 +227,8 @@ class HudView(
                 val x = event.getX(index)
                 val y = event.getY(index)
                 val control = Control.values().firstOrNull {
-                    if (!shown(it, s)) false else {
-                        val at = it.center(prefs, width, height)
-                        val r = it.radius(prefs, height) * if (it == Control.STICK) 1.3f else 1.1f
-                        (x - at[0]) * (x - at[0]) + (y - at[1]) * (y - at[1]) <= r * r
-                    }
+                    val at = it.center(prefs, width, height)
+                    shown(it, s) && it.contains(x, y, at[0], at[1], it.radius(prefs, height))
                 }
                 owners[id] = control
                 lastX[id] = x
@@ -249,7 +265,9 @@ class HudView(
             Control.JUMP -> input.jump = true
             Control.CROUCH -> input.crouch = !input.crouch
             Control.RELOAD -> game.act { it.player.startReload() }
-            Control.SWAP -> { input.aim = false; game.act { it.player.nextGun() } }
+            Control.SLOT_PRIMARY -> { input.aim = false; game.act { m -> m.player.primary?.let { m.player.select(it) } } }
+            Control.SLOT_PISTOL -> { input.aim = false; game.act { m -> m.player.secondary?.let { m.player.select(it) } } }
+            Control.SLOT_KNIFE -> { input.aim = false; game.act { it.player.select(it.player.knife) } }
             Control.GRENADE -> game.act { it.throwGrenade(it.player) }
             Control.USE -> input.use = true
             Control.BUY -> onBuy()

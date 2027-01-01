@@ -25,7 +25,6 @@ class Actor(val name: String, var team: Team, val isPlayer: Boolean) {
     var armor = 0
     var helmet = false
     var kit = false
-    var money = 800
     var kills = 0
     var deaths = 0
     var onGround = true
@@ -39,6 +38,9 @@ class Actor(val name: String, var team: Team, val isPlayer: Boolean) {
     var walk = 0f
     var shotTime = 0f
     var triggerHeld = false
+    /** Seconds left of the draw and knife swing animations. */
+    var drawTime = 0f
+    var swing = 0f
 
     var primary: Gun? = null
     var secondary: Gun? = null
@@ -60,6 +62,7 @@ class Actor(val name: String, var team: Team, val isPlayer: Boolean) {
     fun select(gun: Gun) {
         if (current === gun) return
         current = gun
+        drawTime = 0.3f
         reloading = 0f
         cooldown = 0.35f
         aiming = false

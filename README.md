@@ -11,13 +11,21 @@
 - Режимы: бомба, командный бой, снайперы. Размер команды от 1 до 5.
 - Карты: Sandstone, BlockSize, Hangar.
 - Боты четырёх уровней сложности.
-- Меню с агентом и просмотром оружия, настройки управления и редактор кнопок.
+- Меню с агентом и инвентарь: 13 стволов, нож с четырьмя расцветками и четыре расцветки формы, всё бесплатно.
+- Вид от первого лица с руками, перезарядка и удары ножом.
+- Фототекстуры на картах.
+- Управление со слотами оружия, настройки и редактор кнопок.
 
 ## Проверка логики без телефона
 
     kotlinc app/src/main/java/com/blockshoot/core tools/Simulate.kt -include-runtime -d sim.jar
     java -jar sim.jar
 
-## Модели
+## Ресурсы
 
-Оружие и персонажи: [Kenney](https://kenney.nl), наборы Weapon Pack и Blocky Characters, лицензия CC0. Конвертер: `tools/convert_models.py`.
+Всё под CC0.
+
+- Солдат, руки, оружие, нож, гранаты: [JedBorseth/shooter](https://github.com/JedBorseth/shooter). Основа: Stein Games (Free Classic Weapons Pack), 3dmodelscc0 (M4A1), MakeHuman, анимации Quaternius.
+- Текстуры карт: [Poly Haven](https://polyhaven.com).
+
+`tools/import_models.py` переводит модели в формат игры, `tools/build_assets.py` готовит текстуры карт.

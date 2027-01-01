@@ -37,19 +37,6 @@ class Bot(private val match: Match, private val me: Actor, difficulty: Int) {
         seen = 0f
     }
 
-    fun buy(a: Actor) {
-        if (a.money >= 1000 + 2700) match.buyArmor(a)
-        if (a.primary == null) {
-            val wish = if (match.random.nextInt(6) == 0) listOf(Weapon.AWP)
-            else if (a.team == Team.ATTACK) listOf(Weapon.AK, Weapon.P90, Weapon.MP5, Weapon.UZI)
-            else listOf(Weapon.M4, Weapon.AUG, Weapon.MP5, Weapon.UZI)
-            for (w in wish) if (match.buy(a, w)) break
-        }
-        if (a.money >= 1500) match.buyArmor(a)
-        if (a.money >= 700) match.buyKit(a)
-        if (a.money >= 1000) match.buy(a, Grenade.values()[match.random.nextInt(3)])
-    }
-
     fun hear(source: Actor) {
         if (source.team != me.team && enemy == null && source.pos.flatDistance(me.pos) < 25f) interest = source.pos
     }

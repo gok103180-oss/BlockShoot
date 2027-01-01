@@ -21,6 +21,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -187,7 +188,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     // ---------------------------------------------------------------- menu
 
-    private enum class Tab(val title: String) { HOME("Главная"), PLAY("Матч"), AGENT("Агент"), WEAPONS("Оружие"), SETTINGS("Настройки") }
+    private enum class Tab(val title: String) { HOME("Главная"), PLAY("Играть"), INVENTORY("Инвентарь"), SETTINGS("Настройки") }
 
     /** Menu frame: tabs on top, the 3D scene behind, page content below the tabs. */
     @SuppressLint("ClickableViewAccessibility")
@@ -234,8 +235,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun open(tab: Tab) = when (tab) {
         Tab.HOME -> showMenu()
         Tab.PLAY -> showPlay()
-        Tab.AGENT -> showAgents()
-        Tab.WEAPONS -> showWeapons(false)
+        Tab.INVENTORY -> showInventory()
         Tab.SETTINGS -> showSettings({ showMenu() })
     }
 
@@ -246,7 +246,6 @@ class MainActivity : Activity(), SensorEventListener {
     private val teamTitles = listOf("1 на 1", "3 на 3", "5 на 5")
 
     private fun showMenu() {
-        game.menuWeapon = null
         shell(Tab.HOME, MenuView.CENTER) {
             val match = column(
                 label(prefs.map, 26f, Color.WHITE, true),
@@ -287,32 +286,74 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    private fun showAgents() {
-        game.menuWeapon = null
-        shell(Tab.AGENT, MenuView.CENTER) {
-            val buttons = Skins.agents.mapIndexed { i, name -> button(name, i == prefs.agent) { prefs.set("agent", i); showAgents() } }
-            place(row(*buttons.toTypedArray()), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        }
+    private enum class Category(val title: String, vararg val kinds: Kind) {
+        PISTOLS("Пистолеты", Kind.PISTOL), SMG("ПП", Kind.SMG), SHOTGUNS("Дробовики", Kind.SHOTGUN),
+        RIFLES("Автоматы", Kind.RIFLE, Kind.MG), SNIPERS("Снайперские", Kind.SNIPER), KNIVES("Ножи"), AGENTS("Агенты")
     }
 
-    /** Loadout for team deathmatch; tapping a weapon shows its model. */
-    private fun showWeapons(pistols: Boolean) {
-        val list = Weapon.values().filter { if (pistols) it.kind == Kind.PISTOL else it.isPrimary }
-        val key = if (pistols) "secondary" else "primary"
-        val current = if (pistols) prefs.secondary else prefs.primary
-        game.menuWeapon = current
-        shell(Tab.WEAPONS, MenuView.WEAPON) {
-            val kinds = row(
-                button("Основное", !pistols) { showWeapons(false) },
-                button("Пистолеты", pistols) { showWeapons(true) })
-            val weapons = LinearLayout(this@MainActivity)
-            for (w in list) weapons.addView(button(w.title, w == current) { prefs.set(key, w.ordinal); showWeapons(pistols) },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(6) })
-            val scroll = android.widget.HorizontalScrollView(this@MainActivity)
-            scroll.isHorizontalScrollBarEnabled = false
-            scroll.addView(weapons)
-            val stats = label("Урон ${current.damage}${if (current.pellets > 1) " x ${current.pellets}" else ""}, магазин ${current.magazine}, цена $${current.price}", 14f, MUTED)
-            place(column(kinds, stats, scroll), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+    private var category = Category.RIFLES
+
+    /** Tile with a picture and a name; the equipped one is outlined. */
+    private fun card(title: String, icon: String?, equipped: Boolean, action: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        background = GradientDrawable().apply {
+            setColor(QUIET)
+            cornerRadius = dp(6).toFloat()
+            if (equipped) setStroke(dp(2), ACCENT)
+        }
+        if (icon != null) addView(ImageView(this@MainActivity).apply { setImageBitmap(Icons.get(this@MainActivity, icon)) }, MATCH_PARENT, dp(54))
+        addView(label(title, 13f, Color.WHITE, true).apply { gravity = Gravity.CENTER }, MATCH_PARENT, WRAP_CONTENT)
+        setOnClickListener { action() }
+    }
+
+    private fun grid(cards: List<View>, columns: Int) = column(*cards.chunked(columns).map { part ->
+        LinearLayout(this).apply {
+            for (i in 0 until columns) addView(part.getOrNull(i) ?: View(this@MainActivity),
+                LinearLayout.LayoutParams(0, if (i < part.size) MATCH_PARENT else 0, 1f).apply { rightMargin = dp(8) })
+        }
+    }.toTypedArray())
+
+    private fun chips(items: List<Pair<String, Boolean>>, pick: (Int) -> Unit): View {
+        val line = LinearLayout(this)
+        items.forEachIndexed { i, (title, active) ->
+            val chip = button(title, active) { pick(i) }
+            chip.textSize = 13f
+            line.addView(chip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(6) })
+        }
+        return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(line) }
+    }
+
+    private fun showInventory() {
+        val knives = category == Category.KNIVES
+        val agents = category == Category.AGENTS
+        val weapons = Weapon.values().filter { it.kind in category.kinds }
+        val preview = game.menuWeapon?.takeIf { it in weapons }
+            ?: weapons.firstOrNull { it == prefs.primary || it == prefs.secondary } ?: weapons.firstOrNull()
+        game.menuWeapon = if (knives) Weapon.KNIFE else preview
+        game.menuAgent = agents
+        shell(Tab.INVENTORY, MenuView.WEAPON) {
+            val cards: List<View> = when {
+                knives -> Knife.values().map { k -> card(k.title, k.name, prefs.knife == k) { prefs.set("finish", k.ordinal); showInventory() } }
+                agents -> Skins.agents.mapIndexed { i, name -> card(name, null, prefs.agent == i) { prefs.set("agent", i); showInventory() } }
+                else -> weapons.map { w ->
+                    card(w.title, w.name, w == prefs.primary || w == prefs.secondary) {
+                        prefs.set(if (w.isPrimary) "gun1" else "gun2", w.ordinal)
+                        game.menuWeapon = w
+                        showInventory()
+                    }
+                }
+            }
+            val tabs = chips(Category.values().map { it.title to (it == category) }) { category = Category.values()[it]; showInventory() }
+            val width = (resources.displayMetrics.widthPixels * 0.6f).toInt()
+            place(panel(tabs, grid(cards, 3)), Gravity.START or Gravity.TOP, width, MATCH_PARENT)
+            val shown = preview
+            if (!knives && !agents && shown != null) {
+                place(column(label(shown.title, 22f, Color.WHITE, true),
+                    label("Урон ${shown.damage}${if (shown.pellets > 1) " x ${shown.pellets}" else ""}, магазин ${shown.magazine}", 14f, MUTED)),
+                    Gravity.BOTTOM or Gravity.END, (resources.displayMetrics.widthPixels * 0.3f).toInt())
+            }
         }
     }
 
@@ -381,48 +422,32 @@ class MainActivity : Activity(), SensorEventListener {
         screen(menu, dp(280))
     }
 
-    private fun showBuy() {
+    /** Free weapon choice during a match. */
+    private fun showBuy(selected: Category = Category.RIFLES) {
         hud?.releaseAll()
         val match = game.match ?: return
         back = { resumeMatch() }
-        fun weapons(vararg kinds: Kind) = Weapon.values().filter { it.kind in kinds }
-        fun line(title: String, items: List<Pair<String, (Match) -> Unit>>): View {
-            val line = LinearLayout(this)
-            for ((text, buy) in items) line.addView(button(text) { game.act(buy) }.apply { textSize = 13f },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(6) })
-            val scroll = android.widget.HorizontalScrollView(this)
-            scroll.isHorizontalScrollBarEnabled = false
-            scroll.addView(line)
-            return LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(label(title, 14f, MUTED), dp(120), WRAP_CONTENT)
-                addView(scroll, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            }
+        val sniperOnly = match.config.mode == Mode.SNIPER
+        val list = Category.values().filter {
+            it.kinds.isNotEmpty() && (!sniperOnly || it == Category.SNIPERS || it == Category.PISTOLS)
         }
-        fun items(list: List<Weapon>) = list.map { w -> Pair<String, (Match) -> Unit>("${w.title} $${w.price}", { m -> m.buy(m.player, w) }) }
-        val gear = ArrayList<Pair<String, (Match) -> Unit>>()
-        gear.add("Броня $1000" to { m: Match -> m.buyArmor(m.player); Unit })
-        for (g in Grenade.values()) gear.add("${g.title} $${g.price}" to { m: Match -> m.buy(m.player, g); Unit })
-        if (match.player.team == Team.DEFEND) gear.add("Набор сапёра $400" to { m: Match -> m.buyKit(m.player); Unit })
-
-        // The match keeps running, so the money and timer refresh while the shop is open.
-        val status = label("", 18f, 0xFF8BE07A.toInt(), true)
+        val current = if (selected in list) selected else Category.SNIPERS
+        val cards = Weapon.values().filter { it.kind in current.kinds }.map { w ->
+            card(w.title, w.name, false) { game.act { m -> m.choose(w) }; resumeMatch() }
+        }
+        // The match keeps running, so close the list when choosing is no longer allowed.
         val tick = object : Runnable {
             override fun run() {
-                if (status.parent == null) return
-                val s = game.snapshot
-                if (s != null && s.phase != Phase.BUY) { resumeMatch(); return }
-                if (s != null) status.text = "$${s.money}, осталось ${s.timer.toInt()} с, в руках ${s.weapon}"
-                status.postDelayed(this, 150)
+                val view = overlay.getChildAt(0) ?: return
+                if (view.tag !== this) return
+                if (game.snapshot?.canChoose == false) resumeMatch() else view.postDelayed(this, 150)
             }
         }
-        page("Магазин", { resumeMatch() }, null, status,
-            line("Пистолеты", items(weapons(Kind.PISTOL))),
-            line("ПП и дробовики", items(weapons(Kind.SMG, Kind.SHOTGUN))),
-            line("Автоматы", items(weapons(Kind.RIFLE, Kind.MG))),
-            line("Снайперские", items(weapons(Kind.SNIPER))),
-            line("Снаряжение", gear))
-        status.post(tick)
+        page("Выбор оружия", { resumeMatch() }, null,
+            chips(list.map { it.title to (it == current) }) { showBuy(list[it]) },
+            grid(cards, 4))
+        overlay.getChildAt(0).tag = tick
+        overlay.getChildAt(0).post(tick)
     }
 
     // ---------------------------------------------------------------- system

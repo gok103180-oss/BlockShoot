@@ -30,13 +30,14 @@ class GameRenderer(
     @Volatile var paused = false
     @Volatile var menuTurn = 0.4f
     @Volatile var menuWeapon: Weapon? = null
+    @Volatile var menuAgent = true
     private val actions = ConcurrentLinkedQueue<(Match) -> Unit>()
 
     private lateinit var scene: Scene
     private lateinit var models: Models
-    private var mapMesh: Mesh? = null
+    private var mapMesh: MapModel? = null
     private var meshFor: GameMap? = null
-    private var menuMesh: Mesh? = null
+    private var menuMesh: MapModel? = null
     private var aspect = 2f
     private var last = 0L
     private var fps = 0
@@ -50,10 +51,10 @@ class GameRenderer(
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         scene = Scene(assets)
-        models = Models(scene)
+        models = Models(scene, assets)
         meshFor = null
         mapMesh = null
-        menuMesh = scene.mapMesh(Maps.create("Hangar"))
+        menuMesh = scene.mapModel(Maps.create("Hangar"))
         last = System.nanoTime()
     }
 
@@ -131,21 +132,22 @@ class GameRenderer(
         Matrix.perspectiveM(scene.projection, 0, 45f, aspect, 0.1f, 80f)
         Matrix.setLookAtM(scene.view, 0, 4f, 1.6f, -13.5f, 4f, 1.1f, -18f, 0f, 1f, 0f)
         scene.begin(0x2B3138, 14f, 40f)
-        menuMesh?.let { scene.world(it) }
+        menuMesh?.let { scene.draw(it) }
         // Camera looks toward -Z, so screen right is world +X.
-        val weapon = menuWeapon ?: prefs.primary
-        if (menuView == MenuView.WEAPON) {
-            models.showcase(4f, 1.45f, -16f, 1.57f + menuTurn - 0.4f, weapon)
+        if (menuView == MenuView.WEAPON && !menuAgent) {
+            models.showcase(5.35f, 1.35f, -16.2f, 1.57f + menuTurn - 0.4f, menuWeapon ?: Weapon.KNIFE, prefs.knife)
             return
         }
-        val x = if (menuView == MenuView.RIGHT) 5.4f else 4f
-        val z = -17.4f
+        val x = if (menuView == MenuView.CENTER) 4.5f else 6f
+        val z = -17.2f
         scene.part(null, x, 0.03f, z, 1.5f, 0.06f, 1.5f, 0x20252B)
-        models.soldier(x, 0.06f, z, menuTurn, 0f, prefs.agent, null, weapon, 0f, false, false)
+        // The menu model holds a long gun; a pistol or knife would float between the hands.
+        models.soldier(x, 0.06f, z, menuTurn, prefs.agent, false, prefs.primary, prefs.knife, 0f, false, false, false,
+            close = true)
     }
 
     private fun drawMatch(m: Match) {
-        if (meshFor !== m.map) { meshFor = m.map; mapMesh = scene.mapMesh(m.map) }
+        if (meshFor !== m.map) { meshFor = m.map; mapMesh = scene.mapModel(m.map) }
         val p = m.player
         val viewer = if (p.alive) p else m.actors.firstOrNull { it.alive && it.team == p.team } ?: p
         val eye = viewer.eye
@@ -156,16 +158,17 @@ class GameRenderer(
         Matrix.perspectiveM(scene.projection, 0, fov, aspect, 0.08f, far)
         Matrix.setLookAtM(scene.view, 0, eye.x, eye.y, eye.z, eye.x + look.x, eye.y + look.y, eye.z + look.z, 0f, 1f, 0f)
         scene.begin(m.map.sky, far * 0.5f, far)
-        scene.world(mapMesh!!)
+        scene.draw(mapMesh!!)
 
-        val own = prefs.agent
         for (a in m.actors) {
             if (a === viewer) continue
-            val friend = a.team == p.team
-            val skin = if (friend) own else (own + 1) % Skins.agents.size
-            val band = if (friend) 0x3FA7FF else 0xFF4B3E
-            models.soldier(a.pos.x, a.pos.y, a.pos.z, a.yaw, a.pitch, skin, band, a.current.weapon,
-                a.walk, a.crouching, a.shotTime > 0f, !a.alive)
+            // Attackers wear sand, defenders black with face covers; a mark above the head shows friends.
+            val attack = a.team == Team.ATTACK
+            val moving = abs(a.cmd.forward) + abs(a.cmd.strafe) > 0.1f
+            models.soldier(a.pos.x, a.pos.y, a.pos.z, a.yaw, if (attack) 0 else 1, !attack, a.current.weapon,
+                if (a.isPlayer) prefs.knife else Knife.STEEL, a.walk, moving, a.crouching, a.shotTime > 0f, !a.alive)
+            if (a.alive && a.team == p.team) scene.part(null, a.pos.x, a.pos.y + a.height + 0.28f, a.pos.z,
+                0.09f, 0.09f, 0.09f, 0x3FA7FF)
         }
         m.bombPos?.let { b ->
             scene.part(null, b.x, b.y + 0.12f, b.z, 0.45f, 0.24f, 0.3f, 0x3B4033)
@@ -198,21 +201,40 @@ class GameRenderer(
         GLES20.glDisable(GLES20.GL_BLEND)
 
         val scoped = viewer.aiming && viewer.current.weapon.kind == Kind.SNIPER
-        if (viewer === p && p.alive && !scoped) drawViewModel(p, own)
+        if (viewer === p && p.alive && !scoped) drawViewModel(p)
     }
 
-    private fun drawViewModel(p: Actor, skin: Int) {
+    private fun drawViewModel(p: Actor) {
         Matrix.perspectiveM(scene.projection, 0, 60f, aspect, 0.02f, 10f)
         scene.beginViewModel()
         // Camera space looks along -Z; turning 180 degrees lets the model keep pointing along +Z.
         Matrix.setIdentityM(matrix, 0)
         Matrix.rotateM(matrix, 0, 180f, 0f, 1f, 0f)
-        val bob = if (abs(p.cmd.forward) + abs(p.cmd.strafe) > 0.1f) sin(p.walk) * 0.012f else 0f
-        val drop = if (p.reloading > 0f) -0.16f else 0f
-        val x = if (p.aiming) 0f else -0.2f
-        val y = (if (p.aiming) -0.17f else -0.22f) + bob + drop
-        val z = 0.5f - p.kick * 0.5f
-        models.viewModel(matrix, x, y, z, skin, p.current.weapon, p.shotTime > 0f)
+
+        val w = p.current.weapon
+        val knife = w.kind == Kind.KNIFE
+        val moving = abs(p.cmd.forward) + abs(p.cmd.strafe) > 0.1f
+        val bobX = if (moving) sin(p.walk * 0.5f) * 0.008f else 0f
+        val bobY = if (moving) abs(sin(p.walk * 0.5f)) * 0.012f else sin(System.nanoTime() / 6e8f) * 0.003f
+        val raise = p.drawTime / 0.3f
+        val reload = if (p.reloading > 0f) sin((p.reloading / w.reload) * 3.14159f).coerceIn(0f, 1f) else 0f
+
+        val rest = models.viewOffset(w, prefs.knife)
+        var x = (if (p.aiming) 0f else rest[0]) + bobX
+        var y = (if (p.aiming) rest[1] + 0.05f else rest[1]) + bobY - raise * 0.18f - reload * 0.07f
+        var z = rest[2] - p.kick * 0.45f
+        var yaw = if (knife) 25f else if (p.aiming) 0f else 3f
+        var pitch = (if (knife) -35f else -p.kick * 60f) + raise * 40f - reload * 25f
+        var roll = (if (knife) -15f else 0f) + reload * 35f
+        if (knife && p.swing > 0f) {
+            val t = sin((1f - p.swing / w.delay) * 3.14159f)
+            x += t * 0.16f
+            z += t * 0.12f
+            yaw += t * 45f
+            pitch += t * 35f
+            roll -= t * 40f
+        }
+        models.viewModel(matrix, x, y, z, yaw, pitch, roll, w, prefs.knife, prefs.agent, p.shotTime > 0f)
     }
 
     private fun capture(m: Match): Snapshot {
@@ -226,7 +248,7 @@ class GameRenderer(
         }
         val g = p.current
         return Snapshot(
-            p.health, p.armor, p.money, m.isBomb, g.weapon.title, g.weapon.kind, g.ammo, g.reserve, p.reloading > 0f,
+            p.health, p.armor, p.primary?.weapon, p.secondary?.weapon, m.canChoose, g.weapon.title, g.weapon.kind, g.ammo, g.reserve, p.reloading > 0f,
             p.grenades.firstOrNull(), p.aiming, p.alive, m.phase, m.timer,
             m.score(p.team), m.score(p.team.other), m.message,
             m.canPlant(p), m.canDefuse(p), maxOf(m.plantProgress, m.defuseProgress), m.carrier === p,

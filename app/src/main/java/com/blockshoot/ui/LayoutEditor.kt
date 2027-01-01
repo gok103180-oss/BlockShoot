@@ -34,7 +34,8 @@ class LayoutEditor(context: Context, private val prefs: Prefs) : View(context) {
         for (c in Control.values()) {
             val at = c.center(prefs, width, height)
             val r = c.radius(prefs, height)
-            c.draw(canvas, paint, at[0], at[1], r, c.alpha(prefs), c == selected)
+            val sample = when (c) { Control.SLOT_PRIMARY -> "AK47"; Control.SLOT_PISTOL -> "M1911"; Control.SLOT_KNIFE -> prefs.knife.name; Control.GRENADE -> "FRAG"; else -> null }
+            c.draw(canvas, paint, at[0], at[1], r, c.alpha(prefs), c == selected, sample?.let { Icons.get(context, it) })
             if (c == selected) {
                 paint.style = Paint.Style.STROKE
                 paint.color = 0xFFF2A33A.toInt()

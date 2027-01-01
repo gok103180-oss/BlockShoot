@@ -1,1 +1,5 @@
-Models and skins: Kenney (kenney.nl), Weapon Pack and Blocky Characters, CC0.
+All assets are CC0.
+Characters, arms, weapons, knife, grenades: github.com/JedBorseth/shooter (godot/assets/CREDITS.md), built on
+Stein Games "Free Classic Weapons Pack", 3dmodelscc0 "Free CC0 Guns & Explosives Pack", MakeHuman assets and
+Quaternius "Universal Animation Library".
+Map textures: Poly Haven (polyhaven.com).

@@ -1,123 +1,120 @@
 package com.blockshoot.render
 
+import android.content.res.AssetManager
 import android.opengl.Matrix
 import com.blockshoot.core.Grenade
+import com.blockshoot.core.Kind
+import com.blockshoot.core.Knife
 import com.blockshoot.core.Weapon
-import kotlin.math.sin
+import kotlin.math.PI
 
 object Skins {
-    /** Index matches assets/agent/skinN.png. */
-    val agents = listOf("Сержант", "Рекрут", "Ветеран", "Разведчица")
+    /** Uniform colours; index matches assets/skins/soldierN.jpg and armsN.jpg. */
+    val agents = listOf("Песочный", "Чёрный", "Лесной", "Городской")
 }
 
-/** Kenney CC0 models: a jointed block character and a weapon set. */
-class Models(private val scene: Scene) {
+/** Soldiers, weapons and first-person hands built by tools/import_models.py from CC0 models. */
+class Models(private val scene: Scene, assets: AssetManager) {
+    private class Model(
+        val view: List<Part>, val world: List<Part>, val hands: List<Part>,
+        val muzzleY: Float, val muzzleZ: Float, val back: Float, val front: Float, val offset: FloatArray
+    )
+
     private val root = FloatArray(16)
-    private val joint = FloatArray(16)
-    private val arms = FloatArray(16)
     private val item = FloatArray(16)
+    private val guns = HashMap<String, Model>()
+    private val soldiers = scene.loadBody("agent/soldier.bin")
+    private val hero = scene.loadBody("agent/hero.bin")
 
-    private val parts = listOf("head", "body", "arm_left", "arm_right", "leg_left", "leg_right")
-        .associateWith { scene.loadSkinned("agent/$it.bin") }
-    private val textures = IntArray(Skins.agents.size) { scene.loadTexture("agent/skin$it.png") }
-    private val guns = listOf("pistol", "silenced", "uzi", "smg", "mp5", "shotgun", "shotgun_short", "rifle", "rifle_heavy",
-        "sniper", "sniper_camo", "knife", "ak", "frag", "smoke", "flash")
-        .associateWith { scene.loadModel("guns/$it.bin") }
-
-    private fun modelName(w: Weapon) = when (w) {
-        Weapon.KNIFE -> "knife"
-        Weapon.GLOCK, Weapon.DEAGLE -> "pistol"
-        Weapon.USP -> "silenced"
-        Weapon.UZI -> "uzi"
-        Weapon.MP5 -> "mp5"
-        Weapon.P90 -> "smg"
-        Weapon.NOVA -> "shotgun_short"
-        Weapon.XM -> "shotgun"
-        Weapon.AK -> "ak"
-        Weapon.M4 -> "rifle"
-        Weapon.AUG, Weapon.M249 -> "rifle_heavy"
-        Weapon.SCOUT -> "sniper_camo"
-        Weapon.AWP -> "sniper"
+    init {
+        // name muzzleY muzzleZ back offsetX offsetY offsetZ
+        for (line in assets.open("guns/info.txt").bufferedReader().use { it.readLines() }) {
+            val v = line.trim().split(" ")
+            if (v.size < 7) continue
+            val name = v[0]
+            val bounds = floatArrayOf(0f, 0f)
+            val view = scene.loadParts("guns/$name.bin", bounds)
+            guns[name] = Model(
+                view, scene.loadParts("guns/${name}_w.bin"), scene.loadParts("guns/${name}_hands.bin"),
+                v[1].toFloat(), v[2].toFloat(), bounds[0], bounds[1],
+                floatArrayOf(v[4].toFloat(), v[5].toFloat(), v[6].toFloat())
+            )
+        }
     }
 
-    private fun sizeOf(w: Weapon) = when (w) { Weapon.DEAGLE -> 1.2f; Weapon.M249 -> 1.25f; else -> 1f }
+    private fun model(w: Weapon, knife: Knife) = guns.getValue(if (w == Weapon.KNIFE) knife.name else w.name)
 
-    /** Weapon pointing along +Z with the grip at x,y,z inside the parent transform. */
-    fun gun(parent: FloatArray?, x: Float, y: Float, z: Float, w: Weapon, firing: Boolean, scale: Float = 1f) {
-        val (mesh, front) = guns.getValue(modelName(w))
-        if (parent == null) Matrix.setIdentityM(item, 0) else System.arraycopy(parent, 0, item, 0, 16)
+    /** Where the grip sits in camera space when the weapon is at rest. */
+    fun viewOffset(w: Weapon, knife: Knife) = model(w, knife).offset
+
+    private fun draw(parts: List<Part>, at: FloatArray, shade: Float = 1f, texture: String? = null) {
+        for (p in parts) scene.textured(at, p.mesh, texture ?: p.texture, shade)
+    }
+
+    private fun flash(at: FloatArray, m: Model) {
+        scene.part(at, 0f, m.muzzleY, m.muzzleZ + 0.04f, 0.07f, 0.07f, 0.06f, 0xFFD34D)
+        scene.part(at, 0f, m.muzzleY, m.muzzleZ + 0.1f, 0.03f, 0.03f, 0.09f, 0xFFF4C8)
+    }
+
+    /** Weapon turned sideways and scaled to a steady size, for the inventory. */
+    fun showcase(x: Float, y: Float, z: Float, turn: Float, w: Weapon, knife: Knife) {
+        val m = model(w, knife)
+        val scale = (1.5f / (m.front - m.back)).coerceAtMost(4.5f)
+        Matrix.setIdentityM(item, 0)
         Matrix.translateM(item, 0, x, y, z)
-        val s = scale * sizeOf(w)
-        Matrix.scaleM(item, 0, s, s, s)
-        scene.model(item, mesh)
-        if (firing && w != Weapon.KNIFE) scene.part(item, 0f, 0.04f, front + 0.05f, 0.13f, 0.13f, 0.08f, 0xFFD34D)
-    }
-
-    /** Weapon turned sideways and centred, for the armory screen. */
-    fun showcase(x: Float, y: Float, z: Float, turn: Float, w: Weapon) {
-        Matrix.setIdentityM(root, 0)
-        Matrix.translateM(root, 0, x, y, z)
-        Matrix.rotateM(root, 0, Math.toDegrees(turn.toDouble()).toFloat(), 0f, 1f, 0f)
-        val (_, front) = guns.getValue(modelName(w))
-        gun(root, 0f, 0f, -front * 0.45f * 2f, w, false, 2f)
+        Matrix.rotateM(item, 0, Math.toDegrees(turn.toDouble()).toFloat(), 0f, 1f, 0f)
+        Matrix.scaleM(item, 0, scale, scale, scale)
+        Matrix.translateM(item, 0, 0f, 0f, -(m.front + m.back) / 2)
+        draw(m.view, item, 1.15f)
     }
 
     fun grenade(x: Float, y: Float, z: Float, type: Grenade) {
         Matrix.setIdentityM(item, 0)
         Matrix.translateM(item, 0, x, y, z)
-        scene.model(item, guns.getValue(type.name.lowercase()).first)
+        draw(guns.getValue(type.name).world, item)
     }
 
-    private fun limb(parent: FloatArray, name: String, x: Float, y: Float, z: Float, pitch: Float, yaw: Float,
-                     skin: Int, scaleY: Float = 1f) {
-        System.arraycopy(parent, 0, joint, 0, 16)
-        Matrix.translateM(joint, 0, x, y, z)
-        if (yaw != 0f) Matrix.rotateM(joint, 0, yaw, 0f, 1f, 0f)
-        if (pitch != 0f) Matrix.rotateM(joint, 0, pitch, 1f, 0f, 0f)
-        if (scaleY != 1f) Matrix.scaleM(joint, 0, 1f, scaleY, 1f)
-        scene.skinned(joint, parts.getValue(name), textures[skin])
+    /** First-person weapon with hands, in camera space (the parent is turned 180 degrees). Angles in degrees. */
+    fun viewModel(parent: FloatArray, x: Float, y: Float, z: Float, yaw: Float, pitch: Float, roll: Float,
+                  w: Weapon, knife: Knife, agent: Int, firing: Boolean) {
+        val m = model(w, knife)
+        System.arraycopy(parent, 0, item, 0, 16)
+        Matrix.translateM(item, 0, x, y, z)
+        Matrix.rotateM(item, 0, yaw, 0f, 1f, 0f)
+        Matrix.rotateM(item, 0, pitch, 1f, 0f, 0f)
+        Matrix.rotateM(item, 0, roll, 0f, 0f, 1f)
+        draw(m.view, item, 1.1f)
+        draw(m.hands, item, 1.1f, "arms$agent")
+        if (firing && w.kind != Kind.KNIFE) flash(item, m)
     }
 
-    /** Character standing at x,y,z and facing yaw (radians). The band colour marks the team. */
-    fun soldier(x: Float, y: Float, z: Float, yaw: Float, pitch: Float, skin: Int, band: Int?, weapon: Weapon,
-                walk: Float, crouch: Boolean, firing: Boolean, dead: Boolean = false) {
+    /**
+     * Soldier standing at x,y,z and facing yaw (radians). Frames are idle, eight running, crouched and
+     * eight crouched walking, first with a long gun and then with the hands close together.
+     */
+    fun soldier(x: Float, y: Float, z: Float, yaw: Float, skin: Int, covered: Boolean, weapon: Weapon, knife: Knife,
+                walk: Float, moving: Boolean, crouch: Boolean, firing: Boolean, dead: Boolean = false,
+                close: Boolean = false) {
         Matrix.setIdentityM(root, 0)
         Matrix.translateM(root, 0, x, y, z)
         Matrix.rotateM(root, 0, Math.toDegrees(yaw.toDouble()).toFloat(), 0f, 1f, 0f)
         if (dead) {
-            Matrix.translateM(root, 0, 0f, 0.2f, 0f)
+            Matrix.translateM(root, 0, 0f, 0.15f, 0f)
             Matrix.rotateM(root, 0, -90f, 1f, 0f, 0f)
         }
-        val down = if (crouch) 0.4f else 0f
-        val swing = sin(walk) * 35f
-        val hip = 0.675f - down
-        val legs = hip / 0.675f
-        limb(root, "leg_left", 0.1125f, hip, 0f, swing, 0f, skin, legs)
-        limb(root, "leg_right", -0.1125f, hip, 0f, -swing, 0f, skin, legs)
-        limb(root, "body", 0f, hip, 0f, 0f, 0f, skin)
-        limb(root, "head", 0f, 1.35f - down, 0f, 0f, 0f, skin)
-        if (band != null) scene.part(root, 0f, 1.63f - down, 0f, 0.47f, 0.07f, 0.47f, band)
-
-        System.arraycopy(root, 0, arms, 0, 16)
-        Matrix.translateM(arms, 0, 0f, 1.2375f - down, 0f)
-        if (dead) {
-            limb(arms, "arm_left", 0.3375f, 0f, 0f, 0f, 0f, skin)
-            limb(arms, "arm_right", -0.3375f, 0f, 0f, 0f, 0f, skin)
-            return
-        }
-        Matrix.rotateM(arms, 0, -Math.toDegrees(pitch.toDouble()).toFloat(), 1f, 0f, 0f)
-        limb(arms, "arm_right", -0.3375f, 0f, 0f, -90f, 0f, skin)
-        limb(arms, "arm_left", 0.3375f, 0f, 0f, -90f, -48f, skin)
-        gun(arms, -0.29f, 0.07f, 0.56f, weapon, firing)
-    }
-
-    /** Hands and weapon in camera space (the parent is turned 180 degrees). */
-    fun viewModel(parent: FloatArray, x: Float, y: Float, z: Float, skin: Int, weapon: Weapon, firing: Boolean) {
-        System.arraycopy(parent, 0, arms, 0, 16)
-        Matrix.translateM(arms, 0, x - 0.1f, y - 0.14f, z - 0.34f)
-        Matrix.scaleM(arms, 0, 0.55f, 0.55f, 0.55f)
-        limb(arms, "arm_right", 0f, 0f, 0f, -80f, 12f, skin)
-        if (weapon != Weapon.KNIFE) limb(arms, "arm_left", 0.75f, -0.05f, 0.1f, -82f, -42f, skin)
-        gun(parent, x, y, z, weapon, firing)
+        val pistol = weapon.kind == Kind.PISTOL || weapon.kind == Kind.KNIFE
+        val step = (((walk / (2 * PI.toFloat()) * 8).toInt() % 8) + 8) % 8
+        val pose = (if (crouch) 9 else 0) + (if (moving && !dead) 1 + step else 0) + (if (pistol) 18 else 0)
+        // The menu has its own detailed model with only the two standing long-gun poses.
+        val body = if (close) hero else soldiers
+        val frame = if (close) 0 else pose
+        scene.textured(root, body.frames[frame][if (covered) 1 else 0], "soldier$skin")
+        if (dead) return
+        val grip = body.grips[frame]
+        val m = model(weapon, knife)
+        System.arraycopy(root, 0, item, 0, 16)
+        Matrix.translateM(item, 0, grip[0], grip[1], grip[2])
+        draw(if (close) m.view else m.world, item)
+        if (firing && weapon.kind != Kind.KNIFE) flash(item, m)
     }
 }

@@ -18,8 +18,8 @@ class MatchConfig(
     val teamSize: Int = 5,
     val difficulty: Int = 1,
     val side: Team = Team.ATTACK,
-    val primary: Weapon = Weapon.AK,
-    val secondary: Weapon = Weapon.USP,
+    val primary: Weapon = Weapon.AK47,
+    val secondary: Weapon = Weapon.M1911,
     val seed: Long = System.nanoTime()
 )
 
@@ -101,16 +101,16 @@ class Match(val config: MatchConfig) {
             a.helmet = true
             a.grenades.clear()
             if (config.mode == Mode.SNIPER) {
-                a.give(Weapon.USP)
-                a.give(if (a.isPlayer && config.primary.kind == Kind.SNIPER) config.primary else Weapon.AWP)
+                a.give(Weapon.M1911)
+                a.give(if (a.isPlayer && config.primary.kind == Kind.SNIPER) config.primary else Weapon.M40)
             } else {
                 a.grenades.add(Grenade.FRAG)
                 if (a.isPlayer) {
                     a.give(config.secondary)
                     a.give(config.primary)
                 } else {
-                    a.give(Weapon.GLOCK)
-                    a.give(listOf(Weapon.AK, Weapon.M4, Weapon.MP5, Weapon.P90, Weapon.XM, Weapon.AUG)[random.nextInt(6)])
+                    a.give(Weapon.TEC9)
+                    a.give(listOf(Weapon.AK47, Weapon.M4, Weapon.MP5, Weapon.KR12, Weapon.SG12, Weapon.MAC10)[random.nextInt(6)])
                 }
             }
         } else {
@@ -118,7 +118,19 @@ class Match(val config: MatchConfig) {
                 g.ammo = g.weapon.magazine
                 g.reserve = g.weapon.reserve
             }
-            if (a.secondary == null) a.give(if (a.team == Team.ATTACK) Weapon.GLOCK else Weapon.USP)
+            a.armor = 100
+            a.helmet = true
+            a.kit = a.team == Team.DEFEND
+            a.grenades.clear()
+            if (a.isPlayer) {
+                a.grenades.addAll(listOf(Grenade.FRAG, Grenade.FLASH, Grenade.SMOKE))
+                if (a.secondary == null) a.give(config.secondary)
+                if (a.primary == null) a.give(config.primary)
+            } else {
+                if (a.secondary == null) a.give(if (a.team == Team.ATTACK) Weapon.TEC9 else Weapon.M1911)
+                if (a.primary == null) a.give(botWeapon(a.team))
+                a.grenades.add(Grenade.values()[random.nextInt(3)])
+            }
             a.select(a.primary ?: a.secondary!!)
         }
         brains[a]?.reset()
@@ -138,36 +150,22 @@ class Match(val config: MatchConfig) {
         for (a in actors) spawn(a)
         val attackers = actors.filter { it.team == Team.ATTACK }
         carrier = if (player.team == Team.ATTACK) player else attackers[random.nextInt(attackers.size)]
-        for ((a, bot) in brains) bot.buy(a)
     }
 
-    fun buy(a: Actor, w: Weapon): Boolean {
-        if (phase != Phase.BUY || a.money < w.price) return false
-        a.money -= w.price
-        a.give(w)
-        return true
+    private fun botWeapon(team: Team): Weapon {
+        if (random.nextInt(6) == 0) return Weapon.M40
+        val list = if (team == Team.ATTACK) listOf(Weapon.AK47, Weapon.AK47, Weapon.KR12, Weapon.MAC10, Weapon.SG12)
+        else listOf(Weapon.M4, Weapon.M4, Weapon.M14, Weapon.MP5, Weapon.M870)
+        return list[random.nextInt(list.size)]
     }
 
-    fun buy(a: Actor, g: Grenade): Boolean {
-        if (phase != Phase.BUY || a.money < g.price || g in a.grenades) return false
-        a.money -= g.price
-        a.grenades.add(g)
-        return true
-    }
+    /** Weapons are free: any time in team fight and snipers, during preparation in bomb mode. */
+    val canChoose get() = player.alive && (if (isBomb) phase == Phase.BUY else phase != Phase.MATCH_END)
 
-    fun buyArmor(a: Actor): Boolean {
-        if (phase != Phase.BUY || a.money < 1000 || (a.armor >= 100 && a.helmet)) return false
-        a.money -= 1000
-        a.armor = 100
-        a.helmet = true
-        return true
-    }
-
-    fun buyKit(a: Actor): Boolean {
-        if (phase != Phase.BUY || a.team != Team.DEFEND || a.kit || a.money < 400) return false
-        a.money -= 400
-        a.kit = true
-        return true
+    fun choose(w: Weapon) {
+        if (!canChoose) return
+        if (config.mode == Mode.SNIPER && w.kind != Kind.SNIPER && w.kind != Kind.PISTOL) return
+        player.give(w)
     }
 
     fun update(dt: Float) {
@@ -200,6 +198,8 @@ class Match(val config: MatchConfig) {
             a.flash = max(0f, a.flash - dt)
             a.shotTime = max(0f, a.shotTime - dt)
             a.kick *= max(0f, 1f - dt * 9f)
+            a.drawTime = max(0f, a.drawTime - dt)
+            a.swing = max(0f, a.swing - dt)
             a.aiming = a.cmd.aim && a.reloading <= 0f && a.current.weapon.kind != Kind.KNIFE
             Physics.move(map, a, dt)
             weapons(a, dt)
@@ -241,6 +241,7 @@ class Match(val config: MatchConfig) {
         a.shotTime = 0.06f
         if (w.kind == Kind.KNIFE) {
             sound(a, Sfx.KNIFE)
+            a.swing = w.delay
             val dir = direction(a.yaw, a.pitch)
             val hit = trace(a, a.eye, dir, 2f)
             if (hit != null) damage(hit.first, a, w.damage, w, false)
@@ -271,7 +272,7 @@ class Match(val config: MatchConfig) {
                 val y = eye.y + dir.y * hit.second - victim.pos.y
                 val head = y > victim.height - 0.45f
                 var dmg = w.damage.toFloat()
-                if (head) dmg *= if (victim.helmet && w.kind != Kind.SNIPER && w != Weapon.AK && w != Weapon.DEAGLE) 2.2f else 3.5f
+                if (head) dmg *= if (victim.helmet && w.kind != Kind.SNIPER && w != Weapon.AK47 && w != Weapon.M14) 2.2f else 3.5f
                 else if (y < 0.75f) dmg *= 0.75f
                 if (w.kind == Kind.SHOTGUN) dmg *= (1f - hit.second / 35f).coerceIn(0.15f, 1f)
                 damage(victim, a, dmg.toInt(), w, head)
@@ -296,7 +297,7 @@ class Match(val config: MatchConfig) {
     fun damage(victim: Actor, attacker: Actor, amount: Int, weapon: Weapon?, head: Boolean) {
         if (!victim.alive || phase == Phase.MATCH_END) return
         var dmg = amount
-        if (victim.armor > 0 && weapon != Weapon.AWP) {
+        if (victim.armor > 0 && weapon != Weapon.M40) {
             val absorbed = min(victim.armor, dmg / 4)
             victim.armor -= absorbed
             dmg -= absorbed
@@ -314,7 +315,6 @@ class Match(val config: MatchConfig) {
         val own = attacker.team == victim.team
         if (!own) {
             attacker.kills++
-            attacker.money = min(16000, attacker.money + 300)
             if (!isBomb) score[attacker.team.ordinal]++
         }
         feed.add(Feed(attacker.name, victim.name, weapon?.title ?: "Граната", head, 4f))
@@ -434,7 +434,6 @@ class Match(val config: MatchConfig) {
                 phase = Phase.PLANTED
                 timer = 40f
                 message = "Бомба заложена"
-                planter.money = min(16000, planter.money + 300)
             }
         } else plantProgress = 0f
 
@@ -465,7 +464,6 @@ class Match(val config: MatchConfig) {
 
     private fun endRound(winner: Team, text: String) {
         score[winner.ordinal]++
-        for (a in actors) a.money = min(16000, a.money + if (a.team == winner) 3250 else 1900)
         message = text
         phase = Phase.ROUND_END
         timer = 4f
@@ -479,7 +477,6 @@ class Match(val config: MatchConfig) {
             val t = score[0]; score[0] = score[1]; score[1] = t
             for (a in actors) {
                 a.team = a.team.other
-                a.money = 800
                 a.primary = null
                 a.secondary = null
                 a.current = a.knife
