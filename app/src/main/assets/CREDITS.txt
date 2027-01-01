@@ -3,3 +3,5 @@ Characters, arms, weapons, knife, grenades: github.com/JedBorseth/shooter (godot
 Stein Games "Free Classic Weapons Pack", 3dmodelscc0 "Free CC0 Guns & Explosives Pack", MakeHuman assets and
 Quaternius "Universal Animation Library".
 Map textures: Poly Haven (polyhaven.com).
+
+DejaVu Sans Bold: https://dejavu-fonts.github.io/License.html
